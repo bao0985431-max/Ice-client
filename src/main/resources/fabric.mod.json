@@ -17,10 +17,9 @@
 	"entrypoints": {
 		"main": [
 			"com.example.ExampleMod"
-		],
-		"client": [
-			"com.example.client.ExampleModClient"
-		]
+		],"client": [
+    "com.example.IceClient"
+	]
 	},
 	"mixins": [
 		"modid.mixins.json",
