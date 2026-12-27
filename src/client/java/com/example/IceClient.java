@@ -1,6 +1,7 @@
 package com.example;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -199,13 +200,15 @@ public class IceClient implements ClientModInitializer {
                     new Entry(0, 2, "Block ESP", IceClient.blockEsp, () -> IceClient.blockEsp = !IceClient.blockEsp),
                     new Entry(0, 3, "Chọn block >", false, () -> minecraft.setScreen(new BlockListScreen(this))),
                     new Entry(0, 4, "Tracer", IceClient.tracers, () -> IceClient.tracers = !IceClient.tracers),
-                    new Entry(1, 0, "Hiện khung", false, () -> FakeBase.load("base")),
+                    new Entry(1, 0, "Hiện khung", false, () -> FakeBase.load(FakeBase.selected)),
                     new Entry(1, 1, "Xóa khung", false, FakeBase::clear),
-                    new Entry(1, 2, "Dán base", false, () -> FakeBase.build("base")),
+                    new Entry(1, 2, "Dán base", false, () -> FakeBase.build(FakeBase.selected)),
                     new Entry(1, 3, "Rương: " + COLOR_NAMES[storageColor], false,
                             () -> storageColor = (storageColor + 1) % COLORS.length),
                     new Entry(0, 5, "Block: " + (blockColor < 0 ? "Gốc" : COLOR_NAMES[blockColor]), false,
                             () -> blockColor = blockColor + 1 >= COLORS.length ? -1 : blockColor + 1),
+                    new Entry(1, 5, "Base: " + FakeBase.selected + " >", false,
+                            () -> minecraft.setScreen(new BaseListScreen(this))),
                     new Entry(1, 4, "Đóng", false, this::onClose));
         }
 
@@ -316,9 +319,80 @@ public class IceClient implements ClientModInitializer {
         }
     }
 
+    static class BaseListScreen extends Screen {
+        private static final int PER_PAGE = 5;
+        private final Screen parent;
+        private int pageIndex;
+
+        BaseListScreen(Screen parent) {
+            super(Component.literal("Chọn base"));
+            this.parent = parent;
+        }
+
+        @Override
+        protected void init() {
+            List<String> names = FakeBase.list();
+            int last = Math.max(0, (names.size() - 1) / PER_PAGE);
+            pageIndex = Math.max(0, Math.min(pageIndex, last));
+            for (int i = 0; i < PER_PAGE && pageIndex * PER_PAGE + i < names.size(); i++) {
+                String name = names.get(pageIndex * PER_PAGE + i);
+                button((name.equals(FakeBase.selected) ? "[x] " : "") + name,
+                        width / 2 - 100, 20 + i * 22, 200, () -> {
+                            FakeBase.selected = name;
+                            FakeBase.clear();
+                            onClose();
+                        });
+            }
+            if (names.isEmpty()) {
+                button("Chưa có file .nbt trong thư mục iceclient", width / 2 - 130, 20, 260, () -> {});
+            }
+            int y = 24 + PER_PAGE * 22;
+            button("<", width / 2 - 100, y, 40, () -> { pageIndex--; rebuildWidgets(); });
+            button("Quay lại", width / 2 - 40, y, 80, this::onClose);
+            button(">", width / 2 + 60, y, 40, () -> { pageIndex++; rebuildWidgets(); });
+        }
+
+        private void button(String label, int x, int y, int w, Runnable action) {
+            addRenderableWidget(Button.builder(Component.literal(label), b -> action.run())
+                    .bounds(x, y, w, 20).build());
+        }
+
+        @Override
+        public void onClose() {
+            minecraft.setScreen(parent);
+        }
+    }
+
     static final class FakeBase {
-        private static final int MAX_BLOCKS = 3000;
+        private static final int MAX_BLOCKS = 6000;
         private static final List<BlockPos> blocks = new ArrayList<>();
+
+        static String selected = "stizza_living_room";
+
+        // Tên các file .nbt trong <thư mục game>/iceclient
+        static List<String> list() {
+            Path dir = Minecraft.getInstance().gameDirectory.toPath().resolve("iceclient");
+            try {
+                Files.createDirectories(dir);
+                // Chép base đóng sẵn trong jar ra thư mục iceclient
+                Path bundled = dir.resolve("stizza_living_room.nbt");
+                if (!Files.exists(bundled)) {
+                    try (var in = IceClient.class.getResourceAsStream("/stizza_living_room.nbt")) {
+                        if (in != null) Files.copy(in, bundled);
+                    }
+                }
+                try (var files = Files.list(dir)) {
+                    return files.map(f -> f.getFileName().toString())
+                            .filter(f -> f.endsWith(".nbt"))
+                            .map(f -> f.substring(0, f.length() - 4))
+                            .sorted()
+                            .toList();
+                }
+            } catch (IOException e) {
+                System.err.println("[IceClient] Không đọc được " + dir + ": " + e.getMessage());
+                return List.of();
+            }
+        }
 
         public static void register() {
             ClientTickEvents.END_CLIENT_TICK.register(FakeBase::draw);
@@ -365,32 +439,4 @@ public class IceClient implements ClientModInitializer {
                     for (int i = 0; i < list.size(); i++) {
                         CompoundTag b = list.getCompoundOrEmpty(i);
                         BlockState state = NbtUtils.readBlockState(
-                                BuiltInRegistries.BLOCK, palette.getCompoundOrEmpty(b.getIntOr("state", 0)));
-                        if (state.isAir()) continue;
-                        ListTag p = b.getListOrEmpty("pos");
-                        level.setBlock(origin.offset(p.getIntOr(0, 0), p.getIntOr(1, 0), p.getIntOr(2, 0)), state, 2);
-                    }
-                });
-            } catch (IOException e) {
-                System.err.println("[IceClient] Không đọc được " + file + ": " + e.getMessage());
-            }
-        }
-
-        public static void clear() {
-            blocks.clear();
-        }
-
-        private static void draw(Minecraft mc) {
-            if (mc.level == null) {
-                blocks.clear();
-                return;
-            }
-            if (blocks.isEmpty()) return;
-            try (var ignored = mc.collectPerTickGizmos()) {
-                for (BlockPos pos : blocks) {
-                    Gizmos.cuboid(new AABB(pos), GizmoStyle.strokeAndFill(0xFF55FFFF, 1.0F, 0x3055FFFF));
-                }
-            }
-        }
-    }
-}
+                                BuiltInRegistries.BLOCK, palette.getCom
