@@ -14,8 +14,10 @@ import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -30,10 +32,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.entity.EnderChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
@@ -44,33 +43,32 @@ public class IceClient implements ClientModInitializer {
     public static boolean blockEsp;
     public static boolean tracers = true;
 
-    private static final Set<Block> TARGETS = new HashSet<>(List.of(
-            Blocks.COAL_ORE,
-            Blocks.DEEPSLATE_COAL_ORE,
-            Blocks.IRON_ORE,
-            Blocks.DEEPSLATE_IRON_ORE,
-            Blocks.COPPER_ORE,
-            Blocks.DEEPSLATE_COPPER_ORE,
-            Blocks.GOLD_ORE,
-            Blocks.DEEPSLATE_GOLD_ORE,
-            Blocks.REDSTONE_ORE,
-            Blocks.DEEPSLATE_REDSTONE_ORE,
-            Blocks.EMERALD_ORE,
-            Blocks.DEEPSLATE_EMERALD_ORE,
-            Blocks.LAPIS_ORE,
-            Blocks.DEEPSLATE_LAPIS_ORE,
-            Blocks.DIAMOND_ORE,
-            Blocks.DEEPSLATE_DIAMOND_ORE,
-            Blocks.NETHER_GOLD_ORE,
-            Blocks.NETHER_QUARTZ_ORE,
-            Blocks.ANCIENT_DEBRIS));
+    // Loại được chọn trong menu, mặc định không chọn gì
+    static final Set<String> STORAGE = new HashSet<>();
+    static final Set<String> BLOCKS = new HashSet<>();
 
-    // Thêm hoặc bỏ block bất kỳ, ví dụ: IceClient.toggleBlock("minecraft:spawner");
-    public static void toggleBlock(String id) {
-        BuiltInRegistries.BLOCK.getOptional(Identifier.parse(id)).ifPresent(b -> {
-            if (!TARGETS.remove(b)) TARGETS.add(b);
+    static final String[] COLOR_NAMES = {"Băng", "Đỏ", "Xanh lá", "Vàng", "Tím", "Trắng", "Cam"};
+    static final int[] COLORS = {0x55FFFF, 0xFF5555, 0x55FF55, 0xFFFF55, 0xAA55FF, 0xFFFFFF, 0xFFAA00};
+    static int storageColor = 0;
+    static int blockColor = -1; // -1: màu theo từng block
+
+    private static String path(BlockState state) {
+        return BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+    }
+
+    private static boolean storageSelected(String p) {
+        return STORAGE.stream().anyMatch(k -> switch (k) {
+            case "chest" -> p.equals("chest") || p.endsWith("copper_chest");
+            case "shulker_box" -> p.endsWith("shulker_box");
+            case "furnace" -> p.equals("furnace") || p.equals("blast_furnace") || p.equals("smoker");
+            default -> p.equals(k);
         });
     }
+
+    private static boolean blockSelected(String p) {
+        return BLOCKS.contains(p);
+    }
+
     private static final int MAX_BOXES = 2000;
     private static final int RADIUS = 24;
     private final List<BlockPos> found = new ArrayList<>();
@@ -114,8 +112,8 @@ public class IceClient implements ClientModInitializer {
             for (int x = cx - 4; x <= cx + 4; x++) {
                 for (int z = cz - 4; z <= cz + 4; z++) {
                     for (BlockEntity be : mc.level.getChunk(x, z).getBlockEntities().values()) {
-                        if (be instanceof BaseContainerBlockEntity || be instanceof EnderChestBlockEntity) {
-                            Gizmos.cuboid(new AABB(be.getBlockPos()), GizmoStyle.stroke(0xFF55FFFF))
+                        if (storageSelected(path(be.getBlockState()))) {
+                            Gizmos.cuboid(new AABB(be.getBlockPos()), GizmoStyle.stroke(0xFF000000 | COLORS[storageColor]))
                                     .setAlwaysOnTop();
                         }
                     }
@@ -139,7 +137,7 @@ public class IceClient implements ClientModInitializer {
             BlockPos c = mc.player.blockPosition();
             for (BlockPos pos : BlockPos.betweenClosed(
                     c.offset(-RADIUS, -RADIUS, -RADIUS), c.offset(RADIUS, RADIUS, RADIUS))) {
-                if (TARGETS.contains(mc.level.getBlockState(pos).getBlock())) {
+                if (blockSelected(path(mc.level.getBlockState(pos)))) {
                     found.add(pos.immutable());
                     if (found.size() >= MAX_BOXES) break;
                 }
@@ -149,7 +147,9 @@ public class IceClient implements ClientModInitializer {
         try (var ignored = mc.collectPerTickGizmos()) {
             var start = mc.player.getEyePosition().add(mc.player.getLookAngle());
             for (BlockPos pos : found) {
-                int rgb = mc.level.getBlockState(pos).getMapColor(mc.level, pos).col;
+                int rgb = blockColor < 0
+                        ? mc.level.getBlockState(pos).getMapColor(mc.level, pos).col
+                        : COLORS[blockColor];
                 int line = 0xFF000000 | rgb;
                 Gizmos.cuboid(new AABB(pos), GizmoStyle.strokeAndFill(line, 2.0F, 0x40000000 | rgb))
                         .setAlwaysOnTop();
@@ -161,6 +161,8 @@ public class IceClient implements ClientModInitializer {
     }
 
     static class IceScreen extends Screen {
+        private static final int W = 100, H = 18, TOP = 24;
+        private static final int ICE = 0xFF55DDFF;
         private final Screen parent;
 
         public IceScreen(Screen parent) {
@@ -168,27 +170,144 @@ public class IceClient implements ClientModInitializer {
             this.parent = parent;
         }
 
+        private record Entry(int col, int row, String name, boolean on, Runnable action) {}
+
+        private int page; // 0: chính, 1: chọn rương
+
+        private static final String[][] STORAGE_LIST = {
+                {"Rương", "chest"}, {"Rương bẫy", "trapped_chest"}, {"Rương Ender", "ender_chest"},
+                {"Thùng", "barrel"}, {"Shulker", "shulker_box"}, {"Phễu", "hopper"},
+                {"Lò", "furnace"}, {"Máy phát", "dispenser"}, {"Máy thả", "dropper"}};
+
+        private List<Entry> entries() {
+            if (page != 0) {
+                String[][] items = STORAGE_LIST;
+                Set<String> chosen = STORAGE;
+                List<Entry> list = new ArrayList<>();
+                for (int i = 0; i < items.length; i++) {
+                    String id = items[i][1];
+                    list.add(new Entry(i % 2, i / 2, items[i][0], chosen.contains(id), () -> {
+                        if (!chosen.remove(id)) chosen.add(id);
+                    }));
+                }
+                list.add(new Entry(1, items.length / 2, "< Quay lại", false, () -> page = 0));
+                return list;
+            }
+            return List.of(
+                    new Entry(0, 0, "Storage ESP", IceClient.esp, () -> IceClient.esp = !IceClient.esp),
+                    new Entry(0, 1, "Chọn rương >", false, () -> page = 1),
+                    new Entry(0, 2, "Block ESP", IceClient.blockEsp, () -> IceClient.blockEsp = !IceClient.blockEsp),
+                    new Entry(0, 3, "Chọn block >", false, () -> minecraft.setScreen(new BlockListScreen(this))),
+                    new Entry(0, 4, "Tracer", IceClient.tracers, () -> IceClient.tracers = !IceClient.tracers),
+                    new Entry(1, 0, "Hiện khung", false, () -> FakeBase.load("base")),
+                    new Entry(1, 1, "Xóa khung", false, FakeBase::clear),
+                    new Entry(1, 2, "Dán base", false, () -> FakeBase.build("base")),
+                    new Entry(1, 3, "Rương: " + COLOR_NAMES[storageColor], false,
+                            () -> storageColor = (storageColor + 1) % COLORS.length),
+                    new Entry(0, 5, "Block: " + (blockColor < 0 ? "Gốc" : COLOR_NAMES[blockColor]), false,
+                            () -> blockColor = blockColor + 1 >= COLORS.length ? -1 : blockColor + 1),
+                    new Entry(1, 4, "Đóng", false, this::onClose));
+        }
+
+        private int left(int col) {
+            return width / 2 - W - 4 + col * (W + 8);
+        }
+
+        @Override
+        public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+            super.render(g, mouseX, mouseY, delta);
+            String[] titles = page == 0 ? new String[] {"ESP", "BASE"} : new String[] {"RƯƠNG", ""};
+            for (int col = 0; col < 2; col++) {
+                int x = left(col);
+                g.fill(x, TOP, x + W, TOP + H, ICE);
+                g.drawString(font, titles[col], x + 6, TOP + 5, 0xFF0B1420, false);
+            }
+            for (Entry e : entries()) {
+                int x = left(e.col()), y = TOP + H + e.row() * H;
+                g.fill(x, y, x + W, y + H - 1, e.on() ? 0xE01E6F8C : 0xE0141A24);
+                if (e.on()) g.fill(x, y, x + 2, y + H - 1, ICE);
+                g.drawString(font, e.name(), x + 8, y + 5, e.on() ? 0xFFFFFFFF : 0xFFAAB4C0, true);
+            }
+        }
+
+        @Override
+        public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
+            for (Entry e : entries()) {
+                int x = left(e.col()), y = TOP + H + e.row() * H;
+                if (event.x() >= x && event.x() < x + W && event.y() >= y && event.y() < y + H - 1) {
+                    e.action().run();
+                    return true;
+                }
+            }
+            return super.mouseClicked(event, doubled);
+        }
+
+        @Override
+        public void onClose() {
+            minecraft.setScreen(parent);
+        }
+    }
+
+    static class BlockListScreen extends Screen {
+        private static final int ROWS = 5, W = 130;
+        private final Screen parent;
+        private final List<Button> rows = new ArrayList<>();
+        private String query = "";
+        private int pageIndex;
+
+        BlockListScreen(Screen parent) {
+            super(Component.literal("Chọn block"));
+            this.parent = parent;
+        }
+
         @Override
         protected void init() {
-            int y = 20;
-            add(y, "Storage ESP: " + onOff(IceClient.esp), () -> IceClient.esp = !IceClient.esp);
-            add(y += 24, "Block ESP: " + onOff(IceClient.blockEsp), () -> IceClient.blockEsp = !IceClient.blockEsp);
-            add(y += 24, "Tracer: " + onOff(IceClient.tracers), () -> IceClient.tracers = !IceClient.tracers);
-            add(y += 24, "Hiện khung schematic", () -> FakeBase.load("base"));
-            add(y += 24, "Xóa khung", FakeBase::clear);
-            add(y += 24, "Dán base (không undo)", () -> FakeBase.build("base"));
-            add(y + 24, "Đóng", this::onClose);
+            rows.clear();
+            EditBox search = new EditBox(font, width / 2 - W, 8, W * 2, 18, Component.literal("Tìm block"));
+            search.setValue(query);
+            search.setHint(Component.literal("Tìm block..."));
+            search.setResponder(text -> {
+                query = text;
+                pageIndex = 0;
+                refresh();
+            });
+            addRenderableWidget(search);
+
+            int y = 30 + ROWS * 20 + 4;
+            addRenderableWidget(button("<", width / 2 - W, y, 40, () -> { pageIndex--; refresh(); }));
+            addRenderableWidget(button("Bỏ hết", width / 2 - 86, y, 80, () -> { BLOCKS.clear(); refresh(); }));
+            addRenderableWidget(button("Quay lại", width / 2 + 6, y, 80, this::onClose));
+            addRenderableWidget(button(">", width / 2 + W - 40, y, 40, () -> { pageIndex++; refresh(); }));
+            refresh();
         }
 
-        private void add(int y, String label, Runnable action) {
-            addRenderableWidget(Button.builder(Component.literal(label), b -> {
-                action.run();
-                if (minecraft.screen == this) rebuildWidgets();
-            }).bounds(width / 2 - 90, y, 180, 20).build());
+        private Button button(String label, int x, int y, int w, Runnable action) {
+            return Button.builder(Component.literal(label), b -> action.run()).bounds(x, y, w, 20).build();
         }
 
-        private static String onOff(boolean value) {
-            return value ? "BẬT" : "TẮT";
+        private void refresh() {
+            rows.forEach(this::removeWidget);
+            rows.clear();
+            String q = query.toLowerCase();
+            List<Block> found = BuiltInRegistries.BLOCK.stream()
+                    .filter(b -> !b.defaultBlockState().isAir())
+                    .filter(b -> b.getName().getString().toLowerCase().contains(q)
+                            || BuiltInRegistries.BLOCK.getKey(b).getPath().contains(q))
+                    .toList();
+            int perPage = ROWS * 2;
+            int last = Math.max(0, (found.size() - 1) / perPage);
+            pageIndex = Math.max(0, Math.min(pageIndex, last));
+            for (int i = 0; i < perPage && pageIndex * perPage + i < found.size(); i++) {
+                Block block = found.get(pageIndex * perPage + i);
+                String id = BuiltInRegistries.BLOCK.getKey(block).getPath();
+                String label = (BLOCKS.contains(id) ? "[x] " : "[ ] ") + block.getName().getString();
+                Button row = button(label, width / 2 - W + (i % 2) * W, 30 + (i / 2) * 20, W, () -> {
+                    if (!BLOCKS.remove(id)) BLOCKS.add(id);
+                    refresh();
+                });
+                rows.add(row);
+                addRenderableWidget(row);
+            }
         }
 
         @Override
