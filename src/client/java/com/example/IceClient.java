@@ -439,4 +439,32 @@ public class IceClient implements ClientModInitializer {
                     for (int i = 0; i < list.size(); i++) {
                         CompoundTag b = list.getCompoundOrEmpty(i);
                         BlockState state = NbtUtils.readBlockState(
-                                BuiltInRegistries.BLOCK, palette.getCom
+                                BuiltInRegistries.BLOCK, palette.getCompoundOrEmpty(b.getIntOr("state", 0)));
+                        if (state.isAir()) continue;
+                        ListTag p = b.getListOrEmpty("pos");
+                        level.setBlock(origin.offset(p.getIntOr(0, 0), p.getIntOr(1, 0), p.getIntOr(2, 0)), state, 18);
+                    }
+                });
+            } catch (IOException e) {
+                System.err.println("[IceClient] Không đọc được " + file + ": " + e.getMessage());
+            }
+        }
+
+        public static void clear() {
+            blocks.clear();
+        }
+
+        private static void draw(Minecraft mc) {
+            if (mc.level == null) {
+                blocks.clear();
+                return;
+            }
+            if (blocks.isEmpty()) return;
+            try (var ignored = mc.collectPerTickGizmos()) {
+                for (BlockPos pos : blocks) {
+                    Gizmos.cuboid(new AABB(pos), GizmoStyle.strokeAndFill(0xFF55FFFF, 1.0F, 0x3055FFFF));
+                }
+            }
+        }
+    }
+}
