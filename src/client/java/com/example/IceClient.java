@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Properties;
 import java.util.Set;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -53,6 +54,54 @@ public class IceClient implements ClientModInitializer {
     static int storageColor = 0;
     static int blockColor = -1; // -1: màu theo từng block
 
+    private int saveTimer;
+    private String saved = "";
+
+    private static Path configFile() {
+        return Minecraft.getInstance().gameDirectory.toPath().resolve("config").resolve("iceclient.properties");
+    }
+
+    private void loadConfig() {
+        if (!Files.exists(configFile())) return;
+        Properties p = new Properties();
+        try (var in = Files.newBufferedReader(configFile())) {
+            p.load(in);
+            esp = Boolean.parseBoolean(p.getProperty("esp", "false"));
+            blockEsp = Boolean.parseBoolean(p.getProperty("blockEsp", "false"));
+            tracers = Boolean.parseBoolean(p.getProperty("tracers", "true"));
+            storageColor = Math.clamp(Integer.parseInt(p.getProperty("storageColor", "0")), 0, COLORS.length - 1);
+            blockColor = Math.clamp(Integer.parseInt(p.getProperty("blockColor", "-1")), -1, COLORS.length - 1);
+            for (String id : p.getProperty("storage", "").split(",")) if (!id.isEmpty()) STORAGE.add(id);
+            for (String id : p.getProperty("blocks", "").split(",")) if (!id.isEmpty()) BLOCKS.add(id);
+            FakeBase.selected = p.getProperty("base", FakeBase.selected);
+        } catch (IOException | IllegalArgumentException e) {
+            System.err.println("[IceClient] Không đọc được cấu hình: " + e.getMessage());
+        }
+    }
+
+    private void saveConfig() {
+        Properties p = new Properties();
+        p.setProperty("esp", String.valueOf(esp));
+        p.setProperty("blockEsp", String.valueOf(blockEsp));
+        p.setProperty("tracers", String.valueOf(tracers));
+        p.setProperty("storageColor", String.valueOf(storageColor));
+        p.setProperty("blockColor", String.valueOf(blockColor));
+        p.setProperty("storage", String.join(",", STORAGE));
+        p.setProperty("blocks", String.join(",", BLOCKS));
+        p.setProperty("base", FakeBase.selected);
+        String current = p.toString();
+        if (current.equals(saved)) return;
+        try {
+            Files.createDirectories(configFile().getParent());
+            try (var out = Files.newBufferedWriter(configFile())) {
+                p.store(out, "Ice Client");
+            }
+            saved = current;
+        } catch (IOException e) {
+            System.err.println("[IceClient] Không lưu được cấu hình: " + e.getMessage());
+        }
+    }
+
     private static String path(BlockState state) {
         return BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
     }
@@ -79,6 +128,15 @@ public class IceClient implements ClientModInitializer {
     public void onInitializeClient() {
         FakeBase.register();
 
+        // Đọc cấu hình đã lưu, rồi tự lưu mỗi khi có thay đổi (kiểm tra mỗi giây)
+        loadConfig();
+        ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            if (++saveTimer >= 20) {
+                saveTimer = 0;
+                saveConfig();
+            }
+        });
+
         // Nút mở menu trong màn hình tạm dừng
         ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> {
             if (screen instanceof PauseScreen) {
@@ -99,7 +157,7 @@ public class IceClient implements ClientModInitializer {
         if (mc.player == null) return;
         BlockPos p = mc.player.blockPosition();
 
-        g.drawString(mc.font, "Ice Client | FPS " + mc.getFps(), 5, 5, 0xFF55FFFF, true);
+        g.drawString(mc.font, "Ice Client 1.1.0 | FPS " + mc.getFps(), 5, 5, 0xFF55FFFF, true);
         g.drawString(mc.font, "XYZ " + p.getX() + " " + p.getY() + " " + p.getZ(), 5, 17, 0xFFFFFFFF, true);
     }
 
@@ -167,7 +225,7 @@ public class IceClient implements ClientModInitializer {
         private final Screen parent;
 
         public IceScreen(Screen parent) {
-            super(Component.literal("Ice Client"));
+            super(Component.literal("Ice Client 1.1.0"));
             this.parent = parent;
         }
 
